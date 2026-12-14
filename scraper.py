@@ -3,22 +3,28 @@ import re
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 from functools import lru_cache
-import time
 import requests
 from bs4 import BeautifulSoup
 
 BASE = "https://philgeps.gov.ph"
+FIRST = BASE + "/Indexes/viewMoreOpenTenders"
 LIST = BASE + "/indexes/view-more-open-tenders"
 AGENT = "PhilGEPSBidMonitor/1.0"
 
 @lru_cache(maxsize=1)
 def robots():
-    r = requests.get(BASE + "/robots.txt", headers={"User-Agent": AGENT}, timeout=8)
+    try:
+        r = requests.get(BASE + "/robots.txt", headers={"User-Agent": AGENT}, timeout=8, allow_redirects=False)
+    except requests.RequestException as exc:
+        raise ValueError(f"robots.txt check failed ({type(exc).__name__}); automated access not attempted.") from exc
     p = RobotFileParser()
     if r.status_code == 404:
         p.parse([])
+    elif r.status_code != 200:
+        raise ValueError(f"robots.txt check returned HTTP {r.status_code}; automated access not attempted.")
+    elif "<html" in r.text.lower() or "<!doctype html" in r.text.lower():
+        raise ValueError("robots.txt returned HTML instead of access rules; automated access not attempted.")
     else:
-        r.raise_for_status()
         p.parse(r.text.splitlines())
     return p
 
@@ -26,9 +32,12 @@ def get(url, params=None):
     prepared = requests.Request("GET", url, params=params).prepare().url
     if not robots().can_fetch(AGENT, prepared):
         raise ValueError("Automated access is disallowed by robots.txt.")
-    r = requests.get(prepared, headers={"User-Agent": AGENT}, timeout=12, allow_redirects=False)
+    try:
+        r = requests.get(prepared, headers={"User-Agent": AGENT}, timeout=12, allow_redirects=False)
+    except requests.RequestException as exc:
+        raise ValueError(f"PhilGEPS listing request failed ({type(exc).__name__}).") from exc
     if r.status_code != 200:
-        raise ValueError(f"PhilGEPS returned HTTP {r.status_code}; retry later or visit the source.")
+        raise ValueError(f"PhilGEPS listing returned HTTP {r.status_code}; visit the official source to check availability.")
     return r.text
 
 def parse_listing(html):
@@ -56,6 +65,8 @@ def parse_listing(html):
 
 def fetch_page(page):
     # Browser batches requests one page at a time.
+    if page == 1:
+        return parse_listing(get(FIRST))
     return parse_listing(get(LIST, {"direction":"Tenders.id desc","page":page}))
 
 def matches(row, keywords):
