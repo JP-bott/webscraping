@@ -7,7 +7,7 @@ import os
 import secrets
 import requests
 from fastapi import FastAPI, Query, HTTPException, Depends
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
 from openpyxl import Workbook
@@ -28,12 +28,16 @@ def authorize(credentials: HTTPBasicCredentials = Depends(security)):
 def home():
     return Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8")
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
+
 @app.get("/api/search", dependencies=[Depends(authorize)])
 def search(page: int = Query(1, ge=1, le=1000), keywords: str = Query("", max_length=1000), days: int = Query(0, ge=0, le=365)):
     try:
         rows = fetch_page(page)
     except (requests.RequestException, ValueError) as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, f"Page {page}: {exc}") from exc
     cutoff = datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=max(0,days-1))
     results = []
     for row in rows:
